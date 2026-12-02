@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.loader import async_get_bluetooth
 
-from .registry_compat import all_devices
+from .registry_compat import all_devices, device_in_entries
 
 CONFIG_VERSION = 1
 
@@ -61,10 +61,11 @@ async def async_build_scan_config(hass: HomeAssistant) -> dict[str, Any]:
     adapters = {e.entry_id for e in hass.config_entries.async_entries("bluetooth")}
     names: dict[str, str] = {}
     for device in all_devices(dr.async_get(hass)):
-        if device.config_entries & adapters:
+        if device_in_entries(device, adapters):
             continue
         for kind, value in device.connections:
             if kind == dr.CONNECTION_BLUETOOTH:
                 names[value.upper()] = device.name_by_user or device.name or ""
     # ``names`` was added without a version bump: an older app ignores keys it does not know.
     return {"v": CONFIG_VERSION, "matchers": matchers, "addresses": sorted(names), "names": names}
+

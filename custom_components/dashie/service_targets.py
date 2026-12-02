@@ -17,6 +17,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN
+from .registry_compat import device_entry_ids
 
 if TYPE_CHECKING:
     from .coordinator import DashieCoordinator
@@ -50,7 +51,7 @@ def resolve_target_coordinators(hass: HomeAssistant, device_id) -> list[DashieCo
         else:
             device = dev_reg.async_get(str(item))
             if device:
-                entry_ids.update(device.config_entries)
+                entry_ids.update(device_entry_ids(device))  # #9: not .config_entries
         matched = [by_entry[e] for e in entry_ids if e in by_entry]
         if not matched:
             raise ServiceValidationError(

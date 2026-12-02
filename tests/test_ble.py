@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from .fake_http_wiring import patch_sessions
 from .fake_http import FakeResponse, FakeSession
-from custom_components.dashie.registry_compat import all_devices
+from custom_components.dashie.registry_compat import all_devices, device_in_entries
 from custom_components.dashie.ble_scanner import _parse_advert, scanner_source
 from custom_components.dashie.ble_webhook import CMD_SET_WEBHOOK, CONF_BLE_WEBHOOK_ID, webhook_hash
 
@@ -96,7 +96,7 @@ async def test_webhook_feeds_hass_bluetooth(hass: HomeAssistant, enable_bluetoot
     # HA's names for its devices, the user's rename winning; addresses upper-cased as the tablet sees them.
     # HA's own adapter (enable_bluetooth's hci0) is in the registry with a Bluetooth address and is left out.
     assert any(kind == dr.CONNECTION_BLUETOOTH for d in all_devices(devices)
-               if d.config_entries & {e.entry_id for e in hass.config_entries.async_entries("bluetooth")}
+               if device_in_entries(d, {e.entry_id for e in hass.config_entries.async_entries("bluetooth")})
                for kind, _ in d.connections)
     assert body["config"]["names"] == {INKBIRD: "IBS-TH2", UNHEARD: "Garage"}
     assert body["config"]["addresses"] == sorted([INKBIRD, UNHEARD])

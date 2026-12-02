@@ -24,9 +24,22 @@ INTEGRATION = Path(__file__).parent.parent / "custom_components" / "dashie"
 # REPLACEMENT and is deliberately not here; the match is exact, so it is not caught.
 DEPRECATED = {"async_get_device", "devices"}
 
+# `DeviceEntry.config_entries` (GitHub #9; breaks in 2027.10). The same attribute NAME is
+# also `hass.config_entries`, the ConfigEntries manager, which is not deprecated, so an
+# access whose base is `hass` or `<x>.hass` is not counted.
+DEPRECATED_ON_DEVICE = {"config_entries"}
+
+
+def _is_hass(node) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "hass") or (
+        isinstance(node, ast.Attribute) and node.attr == "hass"
+    )
+
 ALLOWED = {
     ("registry_compat.py", "device_by_identifier"):
         "the old-HA fallback itself — this is the module the rest of the guard points at",
+    ("registry_compat.py", "device_entry_ids"):
+        "the config_entries -> config_entry_id shim itself (#9); reads the set only on old HA",
     ("registry_compat.py", "all_devices"):
         "the mapping-vs-iteration shim itself; the one place `.devices` is read on purpose",
     ("conversation.py", "_device_area_name"):
@@ -47,6 +60,9 @@ def find_registry_access(sources: dict[str, str]) -> set[tuple[str, str]]:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 function = node.name
             if isinstance(node, ast.Attribute) and node.attr in DEPRECATED:
+                found.add((name, function))
+            if (isinstance(node, ast.Attribute) and node.attr in DEPRECATED_ON_DEVICE
+                    and not _is_hass(node.value)):
                 found.add((name, function))
             for child in ast.iter_child_nodes(node):
                 visit(child, function)
@@ -79,3 +95,16 @@ def test_the_guard_can_actually_fail():
     )
     assert caught == {("fake.py", "f")}
     assert find_registry_access({"fake.py": "def f(reg):\n    return reg.async_get_device_by_identifier(x, y)\n"}) == set()
+
+
+def test_the_guard_sees_device_config_entries_but_not_hass_config_entries():
+    """Positive + negative control for the #9 leg: the shape 1.6.4 shipped is caught,
+    the ConfigEntries manager (same attribute name) is not."""
+    shipped = "def f(device, adapters):\n    return device.config_entries & adapters\n"
+    assert find_registry_access({"fake.py": shipped}) == {("fake.py", "f")}
+    manager = (
+        "def g(hass, self):\n"
+        "    hass.config_entries.async_entries('bluetooth')\n"
+        "    return self.hass.config_entries.async_entries('x')\n"
+    )
+    assert find_registry_access({"fake.py": manager}) == set()
