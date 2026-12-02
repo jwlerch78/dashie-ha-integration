@@ -84,7 +84,7 @@ def wire(monkeypatch):
         session = _FakeSession(status, text)
         monkeypatch.setattr(addon_bridge, "async_get_clientsession", lambda _hass: session)
 
-        async def _bases(_session):
+        async def _bases(_hass, _session):
             return ["http://addon.local:8099"]
 
         monkeypatch.setattr(addon_bridge, "_resolve_bases", _bases)

@@ -22,7 +22,6 @@ import asyncio
 import glob
 import json
 import logging
-import os
 import time
 from datetime import datetime
 
@@ -30,10 +29,12 @@ from aiohttp import ClientTimeout
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import supervisor_client
+
 _LOGGER = logging.getLogger(__name__)
 
-SUPERVISOR_URL = "http://supervisor"
-SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN")
+# Supervisor access goes through supervisor_client (HA's own client), never a raw
+# http://supervisor call with SUPERVISOR_TOKEN: HA 2026.12 repairs that, 2027.6.0 drops it (#15).
 ADDON_PORT = 8099
 _CREDENTIAL_PATH = "/api/internal/account-credential"
 _SHARING_STATUS_PATH = "/api/internal/sharing-status"
@@ -159,13 +160,13 @@ class SharingDisabled(AddonUnavailable):
     """
 
 
-async def _resolve_bases(session) -> list[str]:
+async def _resolve_bases(hass: HomeAssistant, session) -> list[str]:
     """Candidate add-on base URLs: the cached working one, else Supervisor
     discovery (dev-first) + the fallback hostnames."""
     if _working_base:
         return [_working_base]
     bases: list[str] = []
-    bases.extend(await _discover_via_supervisor(session))
+    bases.extend(await _discover_via_supervisor(hass))
     bases.extend(_ADDON_CANDIDATES)
     return bases
 
@@ -218,7 +219,7 @@ def _is_dev_addon(a: dict) -> bool:
 _discovered_slugs: list[str] = []  # dev-first; cached once Supervisor answers
 
 
-async def _addon_slugs(session) -> list[str]:
+async def _addon_slugs(hass: HomeAssistant) -> list[str]:
     """Installed Dashie add-on slugs, DEV FIRST. Cached after the first success.
 
     One copy, shared by base-URL discovery and the bridge-secret lookup, because both
@@ -231,20 +232,8 @@ async def _addon_slugs(session) -> list[str]:
     global _discovered_slugs
     if _discovered_slugs:
         return _discovered_slugs
-    if not SUPERVISOR_TOKEN:
-        _LOGGER.debug("no SUPERVISOR_TOKEN — cannot enumerate add-ons")
-        return []
-    headers = {"Authorization": f"Bearer {SUPERVISOR_TOKEN}"}
-    try:
-        async with session.get(
-            f"{SUPERVISOR_URL}/addons", headers=headers, timeout=_TIMEOUT
-        ) as resp:
-            if resp.status != 200:
-                _LOGGER.debug("supervisor /addons HTTP %s", resp.status)
-                return []
-            addons = ((await resp.json()).get("data") or {}).get("addons") or []
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("supervisor discovery failed: %s", err)
+    addons = await supervisor_client.list_addons(hass)
+    if not addons:
         return []
     matches = [a for a in addons if _is_dashie_addon(a)]
     if not matches:
@@ -270,30 +259,18 @@ async def _addon_slugs(session) -> list[str]:
     return _discovered_slugs
 
 
-async def _discover_via_supervisor(session) -> list[str]:
+async def _discover_via_supervisor(hass: HomeAssistant) -> list[str]:
     """Resolve Dashie add-on base URLs (http://<ip>:8099) via the Supervisor API.
 
     Returns ALL installed Dashie add-ons, **dev channel first** — see `_addon_slugs`
     for the ordering and why it is shared with the secret lookup. The caller uses the
     first base that actually answers (and caches it). Empty list when none found or
-    no Supervisor token.
+    no Supervisor.
     """
-    slugs = await _addon_slugs(session)
-    if not slugs:
-        return []
-    headers = {"Authorization": f"Bearer {SUPERVISOR_TOKEN}"}
+    slugs = await _addon_slugs(hass)
     bases: list[str] = []
     for slug in slugs:
-        try:
-            async with session.get(
-                f"{SUPERVISOR_URL}/addons/{slug}/info", headers=headers, timeout=_TIMEOUT
-            ) as resp:
-                if resp.status != 200:
-                    continue
-                info = (await resp.json()).get("data") or {}
-        except Exception:  # noqa: BLE001
-            continue
-        host = info.get("ip_address") or info.get("hostname")
+        host = await supervisor_client.addon_host(hass, slug)
         if host:
             bases.append(f"http://{host}:{ADDON_PORT}")
     return bases
@@ -334,8 +311,7 @@ async def _bridge_headers(hass: HomeAssistant) -> dict:
     if _bridge_secret:
         return _secret_headers(_bridge_secret)
 
-    session = async_get_clientsession(hass)
-    slugs = await _addon_slugs(session)
+    slugs = await _addon_slugs(hass)
     exact = [f"addon_configs/{slug}/bridge_secret" for slug in slugs]
     exact.append(".dashie_voice/bridge_secret")
 
@@ -417,7 +393,7 @@ async def get_account_credential(hass: HomeAssistant) -> str:
         return _cache["jwt"]
 
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
     headers = await _bridge_headers(hass)
 
     last_err = "no candidates"
@@ -491,7 +467,7 @@ async def get_sharing_status(hass: HomeAssistant) -> dict:
     """
     global _working_base
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
     headers = await _bridge_headers(hass)
     for base in bases:
         try:
@@ -534,7 +510,7 @@ async def get_voice_config(hass: HomeAssistant) -> dict:
     """
     global _working_base
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
     headers = await _bridge_headers(hass)
     for base in bases:
         try:
@@ -612,7 +588,7 @@ async def _authorize_device_once(hass: HomeAssistant, user_code: str) -> tuple[d
     """
     global _working_base
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
     headers = await _bridge_headers(hass)
 
     last_err = "no candidates"
@@ -672,7 +648,7 @@ async def converse_local(hass: HomeAssistant, payload: dict) -> tuple[dict, int]
     """
     global _working_base
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
 
     # 🔴 STRIP `stream`. This endpoint answers with ONE buffered JSON turn — the caller
     # (voice_view's local-route branch) hands the result straight to web.json_response and
@@ -746,7 +722,7 @@ async def mint_live_token(hass: HomeAssistant, model: str | None = None) -> tupl
     """
     global _working_base
     session = async_get_clientsession(hass)
-    bases = await _resolve_bases(session)
+    bases = await _resolve_bases(hass, session)
 
     payload = {}
     if model:

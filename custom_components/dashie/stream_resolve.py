@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
-import os
 from urllib.parse import urlparse
 
 import aiohttp
@@ -29,6 +28,7 @@ from .stream_proxy import _get_stream_source, _redact_url, _url_host
 from .go2rtc_manager import Go2RtcManager
 from .feed_registry import get_frigate_camera_for_entity
 from .frigate_stream import build_frigate_rtsp_url
+from . import supervisor_client
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -278,43 +278,21 @@ async def _register_go2rtc_stream(
                 await asyncio.sleep(3)  # Wait for other streams to register
                 _go2rtc_restart_pending = False
                 try:
-                    timeout = aiohttp.ClientTimeout(total=10)
-                    token = os.environ.get("SUPERVISOR_TOKEN", "")
-                    headers = {"Authorization": f"Bearer {token}"}
-                    async with aiohttp.ClientSession(timeout=timeout) as session:
-                        # Find go2rtc addon slug dynamically
-                        slug = None
-                        async with session.get(
-                            "http://supervisor/addons",
-                            headers=headers,
-                        ) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                addons = data.get("data", {}).get("addons", [])
-                                for addon in addons:
-                                    if "go2rtc" in addon.get("name", "").lower() or \
-                                       "go2rtc" in addon.get("slug", "").lower():
-                                        slug = addon["slug"]
-                                        break
-                        if not slug:
-                            _LOGGER.warning("Could not find go2rtc addon to restart")
-                            return
-
-                        async with session.post(
-                            f"http://supervisor/addons/{slug}/restart",
-                            headers=headers,
-                        ) as resp:
-                            if resp.status == 200:
-                                _LOGGER.info(
-                                    "Restarted go2rtc addon (%s) to load new streams",
-                                    slug,
-                                )
-                            else:
-                                body = await resp.text()
-                                _LOGGER.warning(
-                                    "Failed to restart go2rtc addon %s: HTTP %d: %s",
-                                    slug, resp.status, body,
-                                )
+                    # HA's Supervisor client, not a raw http://supervisor call with
+                    # SUPERVISOR_TOKEN (#15: HA 2026.12 repairs that, 2027.6.0 drops it).
+                    slug = None
+                    for addon in await supervisor_client.list_addons(hass):
+                        if "go2rtc" in (addon.get("name") or "").lower() or \
+                           "go2rtc" in (addon.get("slug") or "").lower():
+                            slug = addon["slug"]
+                            break
+                    if not slug:
+                        _LOGGER.warning("Could not find go2rtc addon to restart")
+                        return
+                    if await supervisor_client.restart_addon(hass, slug):
+                        _LOGGER.info(
+                            "Restarted go2rtc addon (%s) to load new streams", slug
+                        )
                 except Exception as err:
                     _LOGGER.warning("Failed to restart go2rtc addon: %s", err)
 
