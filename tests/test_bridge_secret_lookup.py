@@ -127,3 +127,21 @@ async def test_a_success_IS_cached(tmp_path) -> None:
     f.write_text("s2")  # changed on disk; the cache should win
     h = await _headers(hass, [RUNNING])
     assert "s1" in h.values()
+
+
+@pytest.mark.asyncio
+async def test_no_addon_installed_is_quiet(tmp_path, caplog) -> None:
+    """GitHub #11: no Dashie add-on means no secret to find, not a warning."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    assert await _headers(_hass(tmp_path), []) == {}
+    assert "No bridge secret found" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_installed_addon_without_a_secret_still_warns(tmp_path, caplog) -> None:
+    """Control for the leg above: the warning is still there when it means something."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    assert await _headers(_hass(tmp_path), [RUNNING]) == {}
+    assert "No bridge secret found" in caplog.text

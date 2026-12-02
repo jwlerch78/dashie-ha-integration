@@ -366,6 +366,13 @@ async def _bridge_headers(hass: HomeAssistant) -> dict:
             )
         return _secret_headers(secret)
 
+    if not slugs:
+        # GitHub #11: no Dashie add-on is installed, which is the ordinary case for anyone
+        # using the integration on its own. There is no secret to find and nothing to warn
+        # about, so this is debug. The warning below is for an add-on that IS installed but
+        # has not written its secret (the startup race, or a broken install).
+        _LOGGER.debug("No Dashie add-on installed - no bridge secret to load")
+        return {}
     _LOGGER.warning(
         "No bridge secret found for add-on(s) %s, nor in %s — calls to the HA-edition "
         "add-on will 401 (it enforces the bridge header from birth); the family Console "
