@@ -54,6 +54,9 @@
       "battery": {
         "name": "Battery"
       },
+      "battery_temperature": {
+        "name": "Battery temperature"
+      },
       "brightness": {
         "name": "Brightness"
       },

@@ -11,6 +11,7 @@ from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UnitOfInformation,
+    UnitOfTemperature,
     LIGHT_LUX,
 )
 from homeassistant.core import HomeAssistant
@@ -51,6 +52,7 @@ async def async_setup_entry(
         DashieAndroidVersionSensor(coordinator, device_id),
         DashieAppVersionSensor(coordinator, device_id),
         DashieBatterySensor(coordinator, device_id),
+        DashieBatteryTemperatureSensor(coordinator, device_id),
         DashieCurrentPageSensor(coordinator, device_id),
         DashieDeviceIdSensor(coordinator, device_id),
         DashiePackageNameSensor(coordinator, device_id),
@@ -136,6 +138,44 @@ class DashieBatterySensor(DashieEntity, SensorEntity):
         return {
             "plugged": self.coordinator.data.get("plugged"),
         }
+
+
+class DashieBatteryTemperatureSensor(DashieEntity, SensorEntity):
+    """Battery temperature, in degrees Celsius (GitHub #13).
+
+    The tablet reports `batteryTemperature` already converted from Android's
+    tenths-of-a-degree. An APK older than the one that added the field does not
+    send it at all, so the entity is UNAVAILABLE there - never a made-up 0, which
+    would read as a real (and alarming) temperature.
+    """
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_translation_key = "battery_temperature"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: DashieCoordinator, device_id: str) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, device_id)
+        self._attr_unique_id = f"{device_id}_battery_temperature"
+        self._attr_name = "Battery temperature"
+
+    @property
+    def available(self) -> bool:
+        """Available only when the tablet actually reports the field."""
+        data = self.coordinator.data or {}
+        return super().available and data.get("batteryTemperature") is not None
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the battery temperature in Celsius."""
+        if self.coordinator.data:
+            value = self.coordinator.data.get("batteryTemperature")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+        return None
 
 
 class DashieLightSensor(DashieEntity, SensorEntity):
